@@ -39,7 +39,7 @@ export interface PageLayout {
   lowRes?: boolean;
 }
 
-interface Staff {
+export interface Staff {
   /** oberste/unterste Linie je Spalte (Pixel) */
   top: Float32Array;
   bottom: Float32Array;
@@ -157,7 +157,7 @@ export function staffCandidates(f: Float32Array, h: number, d0: number) {
 }
 
 /** Findet alle Notenzeilen der Seite. */
-function findStaves(bin: Uint8Array, w: number, h: number): Staff[] {
+export function findStaves(bin: Uint8Array, w: number, h: number): Staff[] {
   const sw = Math.floor(w / STRIPS);
   const profiles = Array.from({ length: STRIPS }, (_, s) => rowProfile(bin, w, h, s * sw, s * sw + sw));
   const d0 = estimateSpacing(profiles, h);

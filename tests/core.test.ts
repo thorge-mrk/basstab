@@ -153,3 +153,12 @@ describe('Quelltext-Bereiche', () => {
     expect(slices).toEqual(['C3/4 D3 E3 F3', '[section A] G3/1', 'R']);
   });
 });
+
+describe('Vortakt', () => {
+  it('[pickup] markiert den Takt als Auftakt und landet als \\ac im alphaTex', () => {
+    const { score, diagnostics } = parseNotation('time: 4/4\n[pickup] r/4 r r r | C3/1 |');
+    expect(diagnostics).toEqual([]);
+    expect(score.measures[0].pickup).toBe(true);
+    expect(serializeNotation(score)).toMatch(/^\[pickup\]/m);
+  });
+});

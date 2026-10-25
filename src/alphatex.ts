@@ -1,7 +1,7 @@
 // Score + Griffbild → alphaTex (Notenzeile + Tabulatur für alphaTab).
 
 import type { Score, MusicEvent, Jump, Dynamic, Articulation } from './score';
-import { keyName } from './score';
+import { keyAlter, keyName } from './score';
 import type { BassSetup, Fingering } from './fingering';
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
@@ -68,19 +68,24 @@ export function toAlphaTex(score: Score, fingering: Fingering, setup: BassSetup,
       meta.push(`\\ts (${time[0]} ${time[1]})`);
     }
     if (m.tempoChange) meta.push(`\\tempo ${m.tempoChange}`);
+    if (m.pickup) meta.push('\\ac');
     if (m.repeatStart) meta.push('\\ro');
     if (m.volta) meta.push(`\\ae (${m.volta.join(' ')})`);
     if (m.section) meta.push(m.section.text ? `\\section (${q(m.section.marker)} ${q(m.section.text)})` : `\\section ${q(m.section.marker)}`);
     for (const j of m.jumps) meta.push(`\\jump ${JUMP_TEX[j]}`);
 
-    const restBar = (extraMeta: string[]) => `${extraMeta.join(' ')} r.1${dynFx()}`;
+    const restBar = (extraMeta: string[], text = '') => {
+      const fx = [text ? `txt ${q(text)}` : '', dyn ? `dy ${dyn}` : ''].filter(Boolean).join(' ');
+      return `${extraMeta.join(' ')} r.1${fx ? ` {${fx}}` : ''}`;
+    };
 
     if (m.multiRest) {
-      // erster Takt trägt Metadaten + Wiederholungsende nur im letzten
+      // erster Takt trägt Metadaten (Probenziffer, Text) und bleibt dadurch einzeln stehen, die übrigen werden
+      // zur Mehrtaktpause zusammengefasst; Volten gelten für jeden Takt der Pause, das Wiederholungsende nur im letzten
       for (let k = 0; k < m.multiRest; k++) {
-        const bm = k === 0 ? [...meta] : [];
+        const bm = k === 0 ? [...meta] : m.volta ? [`\\ae (${m.volta.join(' ')})`] : [];
         if (k === m.multiRest - 1) bm.push(...closing(m));
-        bars.push(restBar(bm));
+        bars.push(restBar(bm, k === 0 ? m.texts.join(' · ') : ''));
       }
       return;
     }
@@ -147,9 +152,11 @@ function beatTex(
     const noteFx: string[] = [];
     if (tieState.get(head.pitch.midi)) noteFx.push('t');
     for (const a of e.artics ?? []) if (NOTE_ARTIC[a]) noteFx.push(NOTE_ARTIC[a]!);
+    // Schreibweise wie auf dem Blatt (z. B. Ces statt H, Ges statt Fis); ob ein Zeichen erscheint, entscheidet alphaTab nach Tonart
     const alter = head.pitch.alter;
-    if (alter > 0 && key <= 0) noteFx.push(alter === 2 ? 'acc ##' : 'acc #');
-    else if (alter < 0 && key >= 0) noteFx.push(alter === -2 ? 'acc bb' : 'acc b');
+    if (alter > 0) noteFx.push(alter === 2 ? 'acc ##' : 'acc #');
+    else if (alter < 0) noteFx.push(alter === -2 ? 'acc bb' : 'acc b');
+    else if (keyAlter(key, head.pitch.step) !== 0) noteFx.push('acc n');
     return `${p.fret}.${nStrings - p.string}${noteFx.length ? `{${noteFx.join(' ')}}` : ''}`;
   });
   tieState = new Map();

@@ -10,6 +10,20 @@ const HIDDEN_ELEMENTS = [alphaTab.NotationElement.GuitarTuning, alphaTab.Notatio
 const FONT_DIR = '../font/';
 const fontDirectory = new URL(FONT_DIR, import.meta.url).href;
 
+/**
+ * Vortakt (\\ac im alphaTex): alphaTab zählt ihn als Takt 1 mit. Damit die Nummern zur Vorlage passen,
+ * werden sie beim Zeichnen um eins verschoben und der Vortakt bleibt ohne Nummer.
+ */
+export const pickupOffset = (tex: string) => (/\\ac(?![A-Za-z])/.test(tex) ? 1 : 0);
+/** Taktnummern zeichnet alphaTab als „Zahl + zwei Leerzeichen“ – daran sind sie eindeutig erkennbar. */
+const BAR_NO = /^(\d+)[\s\u00a0]{2}$/;
+function shiftBarNumber(text: string, offset: number): string {
+  const m = BAR_NO.exec(text);
+  if (!m || !offset) return text;
+  const n = Number(m[1]) - offset;
+  return n < 1 ? '' : `${n}  `;
+}
+
 function baseSettings(engine: 'svg' | 'html5', scale: number, barsPerRow: number, lazy = engine === 'svg'): alphaTab.json.SettingsJson {
   return {
     core: { engine, useWorkers: engine === 'svg', enableLazyLoading: lazy, fontDirectory },
@@ -30,6 +44,10 @@ function loadScore(tex: string, settings: alphaTab.Settings): alphaTab.model.Sco
   importer.initFromString(tex, settings);
   const score = importer.readScore();
   score.stylesheet.perTrackMultiBarRest = new Set([0]);
+  // jede Probenziffer beginnt eine neue Zeile – wie in gedruckten Stimmen, und ihr Text ragt nie über den Rand
+  for (const mb of score.masterBars) {
+    if (mb.index > 0 && mb.section) for (const t of score.tracks) t.addLineBreaks(mb.index);
+  }
   return score;
 }
 
@@ -77,6 +95,7 @@ export class ScoreView {
   private marker: HTMLDivElement;
   private surfaceHost: HTMLElement;
   private bare: boolean;
+  private barOffset = 0;
   onBarClick: (barIndex: number) => void = () => {};
   onError: (msg: string) => void = () => {};
   onRendered: () => void = () => {};
@@ -100,7 +119,10 @@ export class ScoreView {
     setColors(this.api.settings, opts.ink ?? '#0b2f33');
     if (opts.effectFont) this.api.settings.display.resources.effectFont = new alphaTab.model.Font(opts.effectFont.family, opts.effectFont.size);
     this.api.updateSettings();
+    // Taktnummern bei Vortakt verschieben – auch in später nachgeladenen Teilen
+    new MutationObserver(() => this.fixBarNumbers()).observe(this.surfaceHost, { childList: true, subtree: true });
     this.api.postRenderFinished.on(() => {
+      this.fixBarNumbers();
       // Bibliotheks-Hinweis in kleinen Vorschauen ausblenden (im großen Notenbild und im PDF bleibt er)
       if (this.bare) {
         for (const part of this.surfaceHost.querySelectorAll<HTMLElement>('.at-surface > div')) {
@@ -137,6 +159,15 @@ export class ScoreView {
     return null;
   }
 
+  private fixBarNumbers() {
+    if (!this.barOffset) return;
+    for (const t of this.surfaceHost.querySelectorAll<SVGTextElement>('text:not([data-bar-fixed])')) {
+      const fixed = shiftBarNumber(t.textContent ?? '', this.barOffset);
+      t.setAttribute('data-bar-fixed', '');
+      if (fixed !== t.textContent) t.textContent = fixed;
+    }
+  }
+
   render(tex: string, opts: { scale?: number; barsPerRow?: number } = {}) {
     const d = this.api.settings.display;
     const elementsChanged = applyElements(this.api.settings, tex, this.bare);
@@ -148,6 +179,7 @@ export class ScoreView {
       this.api.updateSettings();
     }
     this.marker.hidden = true;
+    this.barOffset = pickupOffset(tex);
     try {
       this.api.renderScore(loadScore(tex, this.api.settings), [0]);
     } catch (e) {
@@ -219,6 +251,16 @@ export async function buildPdf(tex: string, barsPerRow: number, footer: string):
   host.appendChild(inner);
   document.body.appendChild(host);
   let api: alphaTab.AlphaTabApi | null = null;
+  const offset = pickupOffset(tex);
+  const fillText = CanvasRenderingContext2D.prototype.fillText;
+  if (offset) {
+    CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, text: string, x: number, y: number, maxWidth?: number) {
+      const t = shiftBarNumber(text, offset);
+      if (!t) return;
+      if (maxWidth === undefined) fillText.call(this, t, x, y);
+      else fillText.call(this, t, x, y, maxWidth);
+    };
+  }
 
   try {
     const a = new alphaTab.AlphaTabApi(inner, baseSettings('html5', 2, barsPerRow));
@@ -240,6 +282,7 @@ export async function buildPdf(tex: string, barsPerRow: number, footer: string):
       a.renderScore(loadScore(tex, a.settings), [0]);
     });
     await new Promise((r) => requestAnimationFrame(() => r(null)));
+    CanvasRenderingContext2D.prototype.fillText = fillText;
 
     const hostRect = inner.getBoundingClientRect();
     const canvases = [...inner.querySelectorAll('canvas')].filter((c) => c.width > 0 && c.height > 0);
@@ -309,6 +352,7 @@ export async function buildPdf(tex: string, barsPerRow: number, footer: string):
 
     return { blob: pdf.output('blob'), pages: pages.length, previewUrl: prev.toDataURL('image/png') };
   } finally {
+    CanvasRenderingContext2D.prototype.fillText = fillText;
     api?.destroy();
     host.remove();
   }

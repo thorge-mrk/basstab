@@ -86,6 +86,8 @@ export interface Measure {
   barlineRight?: 'double' | 'final';
   /** Mehrtaktpause: dieser "Takt" steht für n leere Takte. */
   multiRest?: number;
+  /** Auftakt bzw. Vortakt: wird nicht mitgezählt (die Nummerierung beginnt danach bei 1) */
+  pickup?: boolean;
   line: number;
   /** Zeichenbereich des Taktinhalts im Quelltext (ohne Taktstrich) – zum gezielten Bearbeiten */
   src: { start: number; end: number };
@@ -536,6 +538,10 @@ function applyDirective(
       m.volta = nums;
       return;
     }
+    case 'pickup': case 'auftakt': {
+      m.pickup = true;
+      return;
+    }
     case 'rest': case 'pause': {
       const n = parseInt(rest, 10);
       if (!(n >= 1)) return err(`Ungültige Mehrtaktpause "${rest}"`);
@@ -642,6 +648,7 @@ export function serializeNotation(score: Score): string {
     if (m.volta) parts.push(`[volta ${m.volta.join(',')}]`);
     for (const j of m.jumps) parts.push(`[${jumpLabel(j)}]`);
     for (const t of m.texts) parts.push(`[text ${t}]`);
+    if (m.pickup) parts.push('[pickup]');
     if (m.multiRest) parts.push(`[rest ${m.multiRest}]`);
 
     let tuplet: number | undefined;
