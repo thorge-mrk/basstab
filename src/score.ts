@@ -38,6 +38,8 @@ const ARTIC_BY_NAME = Object.fromEntries(Object.entries(ARTIC_SUFFIX).map(([k, v
 
 interface Expression {
   text?: string;
+  /** Akkordsymbol über der Note, z. B. "Abmaj7" */
+  chord?: string;
   /** Dynamik ab diesem Ereignis */
   dynamic?: Dynamic;
   /** Ereignis liegt unter einer Crescendo-/Decrescendo-Gabel */
@@ -182,6 +184,7 @@ const TOKEN_RE = new RegExp(
     '(?<ws>\\s+)',
     '(?<directive>\\[[^\\]\\n]*\\])',
     '(?<text>"[^"\\n]*")',
+    '(?<chordSym>\\^[^\\s|\\]\\[{}]+)',
     '(?<tupletOpen>\\{\\s*\\d+)',
     '(?<tupletClose>\\})',
     '(?<chordOpen>\\()',
@@ -285,6 +288,7 @@ export function parseNotation(src: string): ParseResult {
   let tuplet: number | undefined;
   let chord: NoteHead[] | null = null;
   let pendingText: string | undefined;
+  let pendingChord: string | undefined;
   let pendingDynamic: Dynamic | undefined;
   let pendingSforzando = false;
   let hairpin: 'cresc' | 'dim' | undefined;
@@ -293,11 +297,13 @@ export function parseNotation(src: string): ParseResult {
   const expression = (artics: Articulation[]): Expression => {
     const ex: Expression = {};
     if (pendingText) ex.text = pendingText;
+    if (pendingChord) ex.chord = pendingChord;
     if (pendingDynamic) ex.dynamic = pendingDynamic;
     if (hairpin) ex.hairpin = hairpin;
     const all = pendingSforzando && !artics.includes('marcato') ? [...artics, 'marcato' as const] : artics;
     if (all.length) ex.artics = all;
     pendingText = undefined;
+    pendingChord = undefined;
     pendingDynamic = undefined;
     pendingSforzando = false;
     return ex;
@@ -414,6 +420,10 @@ export function parseNotation(src: string): ParseResult {
       pendingText = tok.slice(1, -1);
       continue;
     }
+    if (g.chordSym !== undefined) {
+      pendingChord = tok.slice(1);
+      continue;
+    }
     if (g.dynamic !== undefined) {
       const v = tok.slice(1);
       if (v === 'sfz' || v === 'sf' || v === 'fz') pendingSforzando = true;
@@ -462,9 +472,11 @@ export function parseNotation(src: string): ParseResult {
       // Dynamik wartet auf die nächste Note; Text, Gabel und Fermate gehören zur Pause
       const ex: Expression = {};
       if (pendingText) ex.text = pendingText;
+      if (pendingChord) ex.chord = pendingChord;
       if (hairpin) ex.hairpin = hairpin;
       if (fermata) ex.artics = ['fermata'];
       pendingText = undefined;
+      pendingChord = undefined;
       st.tiedFrom.clear();
       if (g.fullrest !== undefined) {
         cur.events.push({ kind: 'rest', duration: 1, dots: 0, fullMeasure: true, ...ex });
@@ -664,6 +676,7 @@ export function serializeNotation(score: Score): string {
         curHairpin = e.hairpin ?? null;
       }
       if (e.dynamic) parts.push(`!${e.dynamic}`);
+      if (e.chord) parts.push(`^${e.chord}`);
       if (e.text) parts.push(`"${e.text}"`);
       if (e.kind === 'rest' && e.fullMeasure) {
         parts.push(`R${articStr(e.artics)}`);

@@ -15,6 +15,9 @@ const fontDirectory = new URL(FONT_DIR, import.meta.url).href;
  * werden sie beim Zeichnen um eins verschoben und der Vortakt bleibt ohne Nummer.
  */
 export const pickupOffset = (tex: string) => (/\\ac(?![A-Za-z])/.test(tex) ? 1 : 0);
+/** SMuFL-Zeichen der Platzhalter-Dynamik „pppp“: wird nicht gezeichnet (siehe alphatex.ts). */
+const PLACEHOLDER_GLYPH = String.fromCodePoint(0xe529);
+
 /** Taktnummern zeichnet alphaTab als „Zahl + zwei Leerzeichen“ – daran sind sie eindeutig erkennbar. */
 const BAR_NO = /^(\d+)[\s\u00a0]{2}$/;
 function shiftBarNumber(text: string, offset: number): string {
@@ -46,7 +49,9 @@ function loadScore(tex: string, settings: alphaTab.Settings): alphaTab.model.Sco
   score.stylesheet.perTrackMultiBarRest = new Set([0]);
   // jede Probenziffer beginnt eine neue Zeile – wie in gedruckten Stimmen, und ihr Text ragt nie über den Rand
   for (const mb of score.masterBars) {
-    if (mb.index > 0 && mb.section) for (const t of score.tracks) t.addLineBreaks(mb.index);
+    if (mb.index === 0) continue;
+    const first = score.tracks[0]?.staves[0]?.bars[mb.index]?.voices[0]?.beats[0];
+    if (first?.text && /^\[[^\]]+\]/.test(first.text)) for (const t of score.tracks) t.addLineBreaks(mb.index);
   }
   return score;
 }
@@ -160,10 +165,11 @@ export class ScoreView {
   }
 
   private fixBarNumbers() {
-    if (!this.barOffset) return;
     for (const t of this.surfaceHost.querySelectorAll<SVGTextElement>('text:not([data-bar-fixed])')) {
-      const fixed = shiftBarNumber(t.textContent ?? '', this.barOffset);
       t.setAttribute('data-bar-fixed', '');
+      if (t.textContent === PLACEHOLDER_GLYPH) t.style.display = 'none';
+      if (!this.barOffset) continue;
+      const fixed = shiftBarNumber(t.textContent ?? '', this.barOffset);
       if (fixed !== t.textContent) t.textContent = fixed;
     }
   }
@@ -253,14 +259,13 @@ export async function buildPdf(tex: string, barsPerRow: number, footer: string):
   let api: alphaTab.AlphaTabApi | null = null;
   const offset = pickupOffset(tex);
   const fillText = CanvasRenderingContext2D.prototype.fillText;
-  if (offset) {
-    CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, text: string, x: number, y: number, maxWidth?: number) {
-      const t = shiftBarNumber(text, offset);
-      if (!t) return;
-      if (maxWidth === undefined) fillText.call(this, t, x, y);
-      else fillText.call(this, t, x, y, maxWidth);
-    };
-  }
+  CanvasRenderingContext2D.prototype.fillText = function (this: CanvasRenderingContext2D, text: string, x: number, y: number, maxWidth?: number) {
+    if (text === PLACEHOLDER_GLYPH) return;
+    const t = offset ? shiftBarNumber(text, offset) : text;
+    if (!t) return;
+    if (maxWidth === undefined) fillText.call(this, t, x, y);
+    else fillText.call(this, t, x, y, maxWidth);
+  };
 
   try {
     const a = new alphaTab.AlphaTabApi(inner, baseSettings('html5', 2, barsPerRow));

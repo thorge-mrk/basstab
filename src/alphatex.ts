@@ -49,7 +49,10 @@ export function toAlphaTex(score: Score, fingering: Fingering, setup: BassSetup,
   const bars: string[] = [];
   // alphaTab zeichnet Dynamik bei jedem Wechsel – also überall den aktuellen Wert setzen,
   // ab der ersten notierten Dynamik (davor gilt sie rückwirkend).
-  let dyn: Dynamic | undefined = firstDynamic(score);
+  // alphaTab zeichnet an der ersten Note immer eine Dynamik. Steht dort keine notiert, bekommt sie den Platzhalter
+  // „pppp“ (vom Anzeigecode unsichtbar gemacht, siehe render.ts); sonst gilt der notierte Wert.
+  const firstEvent = score.measures.flatMap((m) => m.events).find((e) => e.kind === 'note');
+  let dyn: Dynamic | undefined = firstEvent && !firstEvent.dynamic ? (PLACEHOLDER_DYNAMIC as Dynamic) : undefined;
   const dynFx = () => (dyn ? ` {dy ${dyn}}` : '');
 
   score.measures.forEach((m, mi) => {
@@ -71,7 +74,10 @@ export function toAlphaTex(score: Score, fingering: Fingering, setup: BassSetup,
     if (m.pickup) meta.push('\\ac');
     if (m.repeatStart) meta.push('\\ro');
     if (m.volta) meta.push(`\\ae (${m.volta.join(' ')})`);
-    if (m.section) meta.push(m.section.text ? `\\section (${q(m.section.marker)} ${q(m.section.text)})` : `\\section ${q(m.section.marker)}`);
+    // Probenziffern als Text über dem Takt (alphaTabs eigene Marke wird von Akkordsymbolen überdruckt). Die leere Marke
+    // verhindert nur das Zusammenfassen von Pausentakten; Zeilenumbruch und Darstellung kommen vom Text „[A] …“.
+    if (m.section) meta.push('\\section ("" "")');
+    const sectionLabel = m.section ? [`[${m.section.marker}]`, m.section.text].filter(Boolean).join('  ') : '';
     for (const j of m.jumps) meta.push(`\\jump ${JUMP_TEX[j]}`);
 
     const restBar = (extraMeta: string[], text = '') => {
@@ -85,15 +91,20 @@ export function toAlphaTex(score: Score, fingering: Fingering, setup: BassSetup,
       for (let k = 0; k < m.multiRest; k++) {
         const bm = k === 0 ? [...meta] : m.volta ? [`\\ae (${m.volta.join(' ')})`] : [];
         if (k === m.multiRest - 1) bm.push(...closing(m));
-        bars.push(restBar(bm, k === 0 ? m.texts.join(' · ') : ''));
+        bars.push(restBar(bm, k === 0 ? [sectionLabel, ...m.texts].filter(Boolean).join(' · ') : ''));
       }
       return;
     }
 
     meta.push(...closing(m));
+    // Reine Pausentakte mit Akkord oder Text dürfen nicht zur Mehrtaktpause zusammenfallen (sie tragen eine Aussage):
+    // eine leere Abschnittsmarke trennt sie, ohne etwas zu zeichnen
+    const hasMark = m.events.some((e) => e.chord || e.text || e.artics?.length) || m.texts.length > 0;
+    const onlyRest = m.events.every((e) => e.kind === 'rest');
+    if (hasMark && onlyRest && !m.section && !m.multiRest) meta.push('\\section ("" "")');
     const beats = m.events.map((e, ei) => {
       if (e.dynamic) dyn = e.dynamic;
-      return beatTex(e, fingering[mi]?.[ei] ?? [], nStrings, key, ei === 0 ? m.texts : [], dyn);
+      return beatTex(e, fingering[mi]?.[ei] ?? [], nStrings, key, ei === 0 ? [...(sectionLabel ? [sectionLabel] : []), ...m.texts] : [], dyn);
     });
     if (beats.length === 0) beats.push(`r.1${dynFx()}`);
     bars.push(`${meta.join(' ')} ${beats.join(' ')}`.trim());
@@ -112,6 +123,9 @@ function closing(m: Score['measures'][number]): string[] {
 }
 
 let tieState = new Map<number, boolean>();
+
+/** Platzhalter für die erste Note ohne notierte Dynamik; wird beim Zeichnen ausgeblendet. */
+export const PLACEHOLDER_DYNAMIC = 'pppp';
 
 export function firstDynamic(score: Score): Dynamic | undefined {
   for (const m of score.measures) for (const e of m.events) if (e.dynamic) return e.dynamic;
@@ -140,6 +154,7 @@ function beatTex(
   for (const a of e.artics ?? []) if (BEAT_ARTIC[a]) effects.push(BEAT_ARTIC[a]!);
   const allTexts = [...texts, ...(e.text ? [e.text] : [])];
   if (allTexts.length) effects.push(`txt ${q(allTexts.join(' · '))}`);
+  if (e.chord) effects.push(`ch ${q(e.chord)}`);
   const beatFx = effects.length ? ` {${effects.join(' ')}}` : '';
 
   if (e.kind === 'rest') {

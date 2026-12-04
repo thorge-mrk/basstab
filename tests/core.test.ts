@@ -162,3 +162,28 @@ describe('Vortakt', () => {
     expect(serializeNotation(score)).toMatch(/^\[pickup\]/m);
   });
 });
+
+describe('Akkordsymbole und Probenziffern', () => {
+  it('liest ^Akkord vor Note und Pause und schreibt ihn wieder aus', () => {
+    const src = 'time: 4/4\n^Abmaj7 A2/4. E3/4. A3/4 | ^Cm7 R |';
+    const { score, diagnostics } = parseNotation(src);
+    expect(diagnostics).toEqual([]);
+    expect(score.measures[0].events[0].chord).toBe('Abmaj7');
+    expect(score.measures[1].events[0].chord).toBe('Cm7');
+    expect(serializeNotation(score)).toContain('^Abmaj7');
+  });
+
+  it('übergibt Akkorde an alphaTab und setzt Probenziffern als Text über den Takt', () => {
+    const { score } = parseNotation('time: 4/4\n[section A Strophe 1] ^Abmaj7 A2/4. E3/4. A3/4 |');
+    const tex = toAlphaTex(score, computeFingering(score, DEFAULT_SETUP).fingering, DEFAULT_SETUP, { showNotation: true, showTab: true });
+    expect(tex).toContain('ch "Abmaj7"');
+    expect(tex).toContain('txt "[A]  Strophe 1"');
+  });
+
+  it('gibt der ersten Note ohne notierte Dynamik einen Platzhalter, damit kein falsches „f“ erscheint', () => {
+    const { score } = parseNotation('time: 4/4\nC3/1 | !p D3/1 |');
+    const tex = toAlphaTex(score, computeFingering(score, DEFAULT_SETUP).fingering, DEFAULT_SETUP, { showNotation: true, showTab: true });
+    expect(tex).toContain('dy pppp');
+    expect(tex).toContain('dy p');
+  });
+});
